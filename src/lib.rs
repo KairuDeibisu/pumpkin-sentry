@@ -27,7 +27,7 @@ use pumpkin_plugin_api::{
     common::BlockPos,
     events_wit::InteractAction,
     events::{
-        BedrockFormResponseEvent, BlockBreakEvent, EventHandler, EventPriority, EventRef, InventoryClickEvent,
+        BedrockFormResponseEvent, BlockBreakEvent, EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryDragEvent,
         InventoryCloseEvent, InventoryMoveItemEvent, InventoryOpenEvent, PlayerInteractEvent, PlayerLeaveEvent,
         SignChangeEvent,
     },
@@ -606,6 +606,19 @@ impl EventHandler<InventoryClickEvent> for Sentry {
     }
 }
 
+/// A drag over several slots, which isn't a click.
+impl EventHandler<InventoryDragEvent> for Sentry {
+    async fn handle(&self, _server: Server, event: EventRef<'_, InventoryDragEvent>) {
+        let Ok(data) = event.get() else { return };
+        let id = id_of(&data.player);
+        if state().menus.has_chest(id) {
+            _ = event.update(|e| e.cancelled = true);
+        } else if let Some(watch) = watch_of(id) {
+            look(watch, false).await;
+        }
+    }
+}
+
 impl EventHandler<BedrockFormResponseEvent> for Sentry {
     async fn handle(&self, _server: Server, event: EventRef<'_, BedrockFormResponseEvent>) {
         let Ok(data) = event.get() else { return };
@@ -668,6 +681,7 @@ impl Plugin for Sentry {
         context.register_event_handler::<InventoryOpenEvent, _>(Self, EventPriority::Lowest, true);
         context.register_event_handler::<InventoryCloseEvent, _>(Self, EventPriority::Normal, true);
         context.register_event_handler::<InventoryClickEvent, _>(Self, EventPriority::Normal, true);
+        context.register_event_handler::<InventoryDragEvent, _>(Self, EventPriority::Normal, true);
         context.register_event_handler::<InventoryMoveItemEvent, _>(Self, EventPriority::Normal, true);
         context.register_event_handler::<SignChangeEvent, _>(Self, EventPriority::Lowest, true);
         context.register_event_handler::<PlayerInteractEvent, _>(Self, EventPriority::Normal, true);
@@ -680,8 +694,16 @@ impl Plugin for Sentry {
         );
         let command = Command::new(&["snitch".into()], "See who used your shop and watched chests and barrels")
             .execute(menu::ShowAlerts(false))
-            .then(CommandNode::literal("all").execute(menu::ShowAlerts(true)))
-            .then(CommandNode::literal("recover").execute(stolen::Recover));
+            .then(
+                CommandNode::literal("all")
+                    .require_permission(ALL_PERMISSION)
+                    .execute(menu::ShowAlerts(true)),
+            )
+            .then(
+                CommandNode::literal("recover")
+                    .require_permission(RECOVER_PERMISSION)
+                    .execute(stolen::Recover),
+            );
         context.register_command(command, VIEW_PERMISSION.to_owned()).await;
         Ok(())
     }
